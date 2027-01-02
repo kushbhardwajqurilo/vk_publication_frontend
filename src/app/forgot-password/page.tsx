@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { AuthInput, AuthToast } from "@/components/auth/FormControls";
+import { GuestOnlyGuard } from "@/components/auth/GuestOnlyGuard";
 import { authService } from "@/services/authService";
 
 export default function ForgotPasswordPage() {
@@ -56,6 +57,7 @@ export default function ForgotPasswordPage() {
   }
 
   return (
+    <GuestOnlyGuard>
     <AuthShell
       title="Reset Password"
       subtitle="Enter your registered email or mobile number to receive reset instructions."
@@ -105,5 +107,6 @@ export default function ForgotPasswordPage() {
 
       {toast && <AuthToast message={toast.message} type={toast.type} />}
     </AuthShell>
+    </GuestOnlyGuard>
   );
 }

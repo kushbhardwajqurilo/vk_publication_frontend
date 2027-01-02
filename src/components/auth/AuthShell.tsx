@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { BookOpen, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
+import { BrandLogo } from "@/components/branding/BrandLogo";
 
 interface AuthShellProps {
   title: string;
@@ -16,17 +16,7 @@ export function AuthShell({ title, subtitle, children }: AuthShellProps) {
         <div className="auth-visual-bg" />
         <div className="auth-visual-shade" />
         <div className="auth-visual-content">
-          <Link href="/" className="brand auth-brand">
-            <span className="brand-mark">
-              <BookOpen size={26} strokeWidth={2.5} />
-            </span>
-            <span className="brand-copy">
-              <strong>
-                Page<span>Turn</span>
-              </strong>
-              <small>Your Story. Your Moment.</small>
-            </span>
-          </Link>
+          <BrandLogo variant="default" className="auth-brand" />
 
           <div className="auth-visual-copy">
             <span className="eyebrow">
@@ -42,21 +32,14 @@ export function AuthShell({ title, subtitle, children }: AuthShellProps) {
 
       <section className="auth-form-pane">
         <div className="auth-mobile-header">
-          <Link href="/" className="brand" aria-label="VK Publications home">
-            <span className="brand-mark">
-              <BookOpen size={24} strokeWidth={2.5} />
-            </span>
-            <span className="brand-copy">
-              <strong>
-                VK<span>Publications</span>
-              </strong>
-              <small>Your Story. Your Moment.</small>
-            </span>
-          </Link>
+          <BrandLogo variant="mobile" />
         </div>
 
         <div className="auth-card">
           <header className="auth-card-header">
+            <div className="mb-4 flex justify-center">
+              <BrandLogo variant="auth" />
+            </div>
             <h1>{title}</h1>
             <p>{subtitle}</p>
           </header>

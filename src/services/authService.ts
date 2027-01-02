@@ -9,7 +9,6 @@ export interface SignupPayload {
   email: string;
   mobile: string;
   password: string;
-  acceptedTerms: boolean;
 }
 
 export interface ForgotPasswordPayload {
@@ -85,6 +84,21 @@ export const authService = {
       return data.user ?? null;
     } catch {
       return null;
+    }
+  },
+  async checkSessionStatus(): Promise<"authenticated" | "unauthenticated" | "error"> {
+    if (!API_BASE) return "error";
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/me`, {
+        method: "GET",
+        credentials: "include"
+      });
+      if (res.status === 401) return "unauthenticated";
+      if (!res.ok) return "error";
+      const data = (await res.json()) as { ok?: boolean; user?: CurrentUser };
+      return data.user ? "authenticated" : "unauthenticated";
+    } catch {
+      return "error";
     }
   }
 };

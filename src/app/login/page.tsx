@@ -5,8 +5,22 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { AuthDivider, AuthInput, AuthToast, GoogleAuthButton, PasswordInput } from "@/components/auth/FormControls";
+import { AuthInput, AuthToast, PasswordInput } from "@/components/auth/FormControls";
+import { GuestOnlyGuard } from "@/components/auth/GuestOnlyGuard";
 import { authService } from "@/services/authService";
+
+function isValidIdentifier(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return true;
+  const compact = trimmed.replace(/[\s\-().]/g, "");
+  if (compact.startsWith("+") && !compact.startsWith("+91")) return false;
+  let local = compact;
+  if (compact.startsWith("+91")) local = compact.slice(3);
+  else if (compact.startsWith("91") && compact.length === 12) local = compact.slice(2);
+  else if (compact.startsWith("0") && compact.length === 11) local = compact.slice(1);
+  return /^[6-9]\d{9}$/.test(local);
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,19 +42,13 @@ export default function LoginPage() {
     const trimmed = identifier.trim();
 
     if (!trimmed) {
-      nextErrors.identifier = "Please enter your email or mobile number.";
-    } else {
-      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
-      const isMobile = /^[6-9]\d{9}$/.test(trimmed.replace(/^\+91\s?/, ""));
-      if (!isEmail && !isMobile) {
-        nextErrors.identifier = "Enter a valid email address or 10-digit mobile number.";
-      }
+      nextErrors.identifier = "Please enter your email or phone number.";
+    } else if (!isValidIdentifier(trimmed)) {
+      nextErrors.identifier = "Enter a valid email address or 10-digit Indian phone number.";
     }
 
     if (!password) {
       nextErrors.password = "Please enter your password.";
-    } else if (password.length < 6) {
-      nextErrors.password = "Password must be at least 6 characters.";
     }
 
     setErrors(nextErrors);
@@ -49,6 +57,7 @@ export default function LoginPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setServerError("");
     if (!validate()) return;
 
@@ -63,11 +72,12 @@ export default function LoginPage() {
     }
 
     showToast(result.message, "info");
-    router.push("/");
+    router.replace("/");
   }
 
   return (
-    <AuthShell title="Welcome Back!" subtitle="Sign in to access your PageTurn library.">
+    <GuestOnlyGuard>
+    <AuthShell title="Welcome Back!" subtitle="Sign in to access your VK Publications library.">
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
         {serverError && (
           <div className="auth-banner-error" role="alert">
@@ -76,57 +86,62 @@ export default function LoginPage() {
         )}
 
         <AuthInput
-          label="Email or Mobile Number"
+          label="Email or Phone Number"
           type="text"
+          name="identifier"
           autoComplete="username"
-          placeholder="you@example.com or 9876543210"
+          placeholder="you@example.com or +91 98765 43210"
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
           error={errors.identifier}
+          required
         />
 
         <PasswordInput
           label="Password"
+          name="password"
           autoComplete="current-password"
           placeholder="Enter your password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={errors.password}
+          required
         />
 
-        <div className="auth-row">
+        <div className="auth-row-between">
           <label className="auth-checkbox">
             <input
               type="checkbox"
               checked={rememberMe}
               onChange={(e) => setRememberMe(e.target.checked)}
             />
-            <span>Remember me</span>
+            <span>Remember me for 30 days</span>
           </label>
-          <Link href="/forgot-password" className="auth-link">
-            Forgot password?
-          </Link>
         </div>
 
-        <button type="submit" className="primary-button full-button" disabled={loading}>
-          {loading ? <Loader2 size={17} className="spin" /> : null}
-          <span>{loading ? "Signing in..." : "Login"}</span>
-          {!loading && <ArrowRight size={17} />}
+        <button className="auth-submit-btn" type="submit" disabled={loading}>
+          {loading ? (
+            <>
+              <Loader2 className="spin" size={16} />
+              Signing in...
+            </>
+          ) : (
+            <>
+              Sign In
+              <ArrowRight size={16} />
+            </>
+          )}
         </button>
 
-        <AuthDivider />
-
-        <GoogleAuthButton
-          label="Continue with Google"
-          onClick={() => showToast("Google sign-in requires OAuth configuration.", "info")}
-        />
-
-        <p className="auth-switch">
-          New to VK Publications? <Link href="/signup">Create an account</Link>
+        <p className="auth-footer-text">
+          Don&apos;t have an account?{" "}
+          <Link href="/signup" className="auth-link">
+            Create one
+          </Link>
         </p>
       </form>
-
       {toast && <AuthToast message={toast.message} type={toast.type} />}
     </AuthShell>
+    </GuestOnlyGuard>
   );
 }

@@ -11,14 +11,23 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
-  title: "VK Publications — Your Story. Your Moment.",
-  description: "Discover bestselling ebooks, explore genres and build your digital library with VK Publications."
+  title: {
+    default: "VK Publications — Your Story. Your Moment.",
+    template: "%s | VK Publications"
+  },
+  description: "Discover bestselling ebooks, explore genres and build your digital library with VK Publications.",
+  openGraph: {
+    title: "VK Publications — Your Story. Your Moment.",
+    description: "Discover bestselling ebooks, explore genres and build your digital library with VK Publications.",
+    siteName: "VK Publications",
+    type: "website"
+  }
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={poppins.variable}>
-      <body className={poppins.className}>
+      <body className={poppins.className} suppressHydrationWarning>
         {children}
         <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" />
       </body>

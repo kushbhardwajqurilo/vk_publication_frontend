@@ -12,15 +12,42 @@ export interface PresignedUploadPayload {
   resourceType: "raw";
 }
 
+export type EbookFormat = "pdf" | "epub";
+
+export interface PublicFormatMeta {
+  format: EbookFormat;
+  originalFilename?: string;
+  mimeType: string;
+  fileSize?: number;
+  allowDownload: boolean;
+  uploadedAt: string;
+  version: number;
+  status: "ready" | "processing" | "failed";
+}
+
+export interface ReadingProgressEntry {
+  lastFormat?: EbookFormat;
+  epubCfi?: string;
+  updatedAt?: string;
+}
+
 export interface ProtectedDocument {
   id: string;
   title: string;
+  slug?: string;
+  subtitle?: string;
   author?: string;
+  publisher?: string;
+  language?: string;
   genre?: string;
   description?: string;
-  fileType?: "pdf" | "epub";
+  fileType?: EbookFormat;
+  availableFormats?: EbookFormat[];
+  formats?: Partial<Record<EbookFormat, PublicFormatMeta>>;
   coverImageUrl?: string;
   price?: number;
+  currency?: string;
+  status?: "draft" | "published" | "archived";
   allowDownload: boolean;
   createdAt: string;
 }
@@ -74,6 +101,30 @@ export const mediaService = {
     apiRequest<{ ok: boolean; purchasedBooks: string[] }>("/api/media/my-purchases", {
       method: "GET"
     }),
+
+  getMyLibrary: () =>
+    apiRequest<{
+      ok: boolean;
+      documents: ProtectedDocument[];
+      readingProgress: Record<string, ReadingProgressEntry>;
+    }>("/api/media/my-library", {
+      method: "GET"
+    }),
+
+  updateReadingProgress: (
+    bookId: string,
+    payload: { lastFormat?: EbookFormat; epubCfi?: string }
+  ) =>
+    apiRequest<{ ok: boolean }>(`/api/media/${bookId}/progress`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+
+  getFormatViewUrl: (bookId: string, format: EbookFormat) =>
+    `${API_BASE}/api/media/${bookId}/formats/${format}/view`,
+
+  getFormatDownloadUrl: (bookId: string, format: EbookFormat) =>
+    `${API_BASE}/api/media/${bookId}/formats/${format}/download`,
 
   buyBook: (id: string) =>
     apiRequest<{ ok: boolean; purchased: boolean; message: string }>(`/api/media/${id}/buy`, {

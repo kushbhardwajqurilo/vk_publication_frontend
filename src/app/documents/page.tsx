@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { FileText, Lock, Upload, Download, Eye } from "lucide-react";
 import { EpubViewer } from "@/components/EpubViewer";
+import { PdfViewer } from "@/components/PdfViewer";
 import { mediaService, ProtectedDocument } from "@/services/mediaService";
 
 export default function DocumentsPage() {
@@ -216,9 +217,8 @@ export default function DocumentsPage() {
                     title={selectedDoc.title}
                   />
                 ) : (
-                  <iframe
-                    src={`${mediaService.getViewUrl(selectedDoc.id)}#toolbar=0&navpanes=0`}
-                    className="w-full flex-1 rounded-lg bg-zinc-950"
+                  <PdfViewer
+                    streamUrl={mediaService.getViewUrl(selectedDoc.id)}
                     title={selectedDoc.title}
                   />
                 )}

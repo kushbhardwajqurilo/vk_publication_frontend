@@ -5,8 +5,19 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { AuthDivider, AuthInput, AuthToast, GoogleAuthButton, PasswordInput } from "@/components/auth/FormControls";
+import { AuthInput, AuthToast, PasswordInput } from "@/components/auth/FormControls";
+import { GuestOnlyGuard } from "@/components/auth/GuestOnlyGuard";
 import { authService } from "@/services/authService";
+
+function normalizeIndianMobileInput(raw: string): string | null {
+  const compact = raw.trim().replace(/[\s\-().]/g, "");
+  if (compact.startsWith("+") && !compact.startsWith("+91")) return null;
+  let local = compact;
+  if (compact.startsWith("+91")) local = compact.slice(3);
+  else if (compact.startsWith("91") && compact.length === 12) local = compact.slice(2);
+  else if (compact.startsWith("0") && compact.length === 11) local = compact.slice(1);
+  return /^[6-9]\d{9}$/.test(local) ? `+91${local}` : null;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -14,8 +25,6 @@ export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -40,22 +49,16 @@ export default function SignupPage() {
     const nextErrors: Record<string, string> = {};
 
     if (!fullName.trim() || fullName.trim().length < 2) {
-      nextErrors.fullName = "Please enter your full name.";
+      nextErrors.fullName = "Full name must be at least 2 characters.";
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       nextErrors.email = "Please enter a valid email address.";
     }
-    if (!/^[6-9]\d{9}$/.test(mobile.trim())) {
-      nextErrors.mobile = "Enter a valid 10-digit Indian mobile number.";
+    if (!normalizeIndianMobileInput(mobile)) {
+      nextErrors.mobile = "Enter a valid 10-digit Indian mobile number (default +91).";
     }
     if (password.length < 8) {
       nextErrors.password = "Password must be at least 8 characters.";
-    }
-    if (confirmPassword !== password) {
-      nextErrors.confirmPassword = "Passwords do not match.";
-    }
-    if (!acceptedTerms) {
-      nextErrors.acceptedTerms = "You must accept the Terms & Conditions.";
     }
 
     setErrors(nextErrors);
@@ -64,16 +67,17 @@ export default function SignupPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setServerError("");
     if (!validate()) return;
 
+    const normalizedMobile = normalizeIndianMobileInput(mobile)!;
     setLoading(true);
     const result = await authService.signup({
       fullName: fullName.trim(),
-      email: email.trim(),
-      mobile: `+91${mobile.trim()}`,
-      password,
-      acceptedTerms
+      email: email.trim().toLowerCase(),
+      mobile: normalizedMobile,
+      password
     });
     setLoading(false);
 
@@ -83,14 +87,13 @@ export default function SignupPage() {
       return;
     }
 
-    router.push("/login");
+    showToast(result.message, "info");
+    router.replace("/");
   }
 
   return (
-    <AuthShell
-      title="Join the VK Publications Experience"
-      subtitle="Create your account and build your digital library."
-    >
+    <GuestOnlyGuard>
+    <AuthShell title="Create Account" subtitle="Join VK Publications to build your digital library.">
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
         {serverError && (
           <div className="auth-banner-error" role="alert">
@@ -101,99 +104,84 @@ export default function SignupPage() {
         <AuthInput
           label="Full Name"
           type="text"
+          name="fullName"
           autoComplete="name"
           placeholder="Aarav Sharma"
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
           error={errors.fullName}
+          required
         />
 
         <AuthInput
           label="Email Address"
           type="email"
+          name="email"
           autoComplete="email"
           placeholder="you@example.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={errors.email}
+          required
         />
 
         <AuthInput
-          label="Mobile Number"
+          label="Phone Number (+91)"
           type="tel"
-          autoComplete="tel-national"
-          prefixText="+91"
-          maxLength={10}
-          placeholder="9876543210"
+          name="mobile"
+          autoComplete="tel"
+          placeholder="+91 98765 43210"
           value={mobile}
-          onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
+          onChange={(e) => setMobile(e.target.value)}
           error={errors.mobile}
+          required
         />
 
         <PasswordInput
           label="Password"
+          name="password"
           autoComplete="new-password"
           placeholder="Minimum 8 characters"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={errors.password}
+          required
         />
 
         {password && (
-          <div className="strength-meter" aria-live="polite">
-            <div className={`strength-bars level-${passwordStrength.level}`}>
-              <span />
-              <span />
-              <span />
+          <div className="password-strength" aria-live="polite">
+            <div className="strength-bars">
+              <span className={passwordStrength.level >= 1 ? "active" : ""} />
+              <span className={passwordStrength.level >= 2 ? "active" : ""} />
+              <span className={passwordStrength.level >= 3 ? "active" : ""} />
             </div>
-            <small>Password strength: {passwordStrength.label}</small>
+            <span className="strength-label">Strength: {passwordStrength.label}</span>
           </div>
         )}
 
-        <PasswordInput
-          label="Confirm Password"
-          autoComplete="new-password"
-          placeholder="Re-enter your password"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          error={errors.confirmPassword}
-        />
-
-        <div className="auth-field">
-          <label className="auth-checkbox">
-            <input
-              type="checkbox"
-              checked={acceptedTerms}
-              onChange={(e) => setAcceptedTerms(e.target.checked)}
-            />
-            <span>I agree to VK Publications&apos;s Terms &amp; Conditions and Privacy Policy.</span>
-          </label>
-          {errors.acceptedTerms && (
-            <span className="auth-error" role="alert">
-              {errors.acceptedTerms}
-            </span>
+        <button className="auth-submit-btn" type="submit" disabled={loading}>
+          {loading ? (
+            <>
+              <Loader2 className="spin" size={16} />
+              Creating account...
+            </>
+          ) : (
+            <>
+              Create Account
+              <ArrowRight size={16} />
+            </>
           )}
-        </div>
-
-        <button type="submit" className="primary-button full-button" disabled={loading}>
-          {loading ? <Loader2 size={17} className="spin" /> : null}
-          <span>{loading ? "Creating account..." : "Create Account"}</span>
-          {!loading && <ArrowRight size={17} />}
         </button>
 
-        <AuthDivider />
-
-        <GoogleAuthButton
-          label="Sign up with Google"
-          onClick={() => showToast("Google sign-up requires OAuth configuration.", "info")}
-        />
-
-        <p className="auth-switch">
-          Already have an account? <Link href="/login">Sign in</Link>
+        <p className="auth-footer-text">
+          Already have an account?{" "}
+          <Link href="/login" className="auth-link">
+            Sign in
+          </Link>
         </p>
       </form>
-
       {toast && <AuthToast message={toast.message} type={toast.type} />}
     </AuthShell>
+    </GuestOnlyGuard>
   );
 }

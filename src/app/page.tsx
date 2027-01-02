@@ -3,11 +3,20 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { EpubViewer } from "@/components/EpubViewer";
+import { EbookActionFooter } from "@/components/EbookActionFooter";
+import { FormatSelectorModal } from "@/components/FormatSelectorModal";
+import { HeroCarousel } from "@/components/home/HeroCarousel";
+import { PdfViewer } from "@/components/PdfViewer";
 import { authService, CurrentUser } from "@/services/authService";
-import { mediaService, ProtectedDocument } from "@/services/mediaService";
+import {
+  EbookFormat,
+  mediaService,
+  ProtectedDocument,
+  ReadingProgressEntry
+} from "@/services/mediaService";
 import {
   ArrowRight, Bell, BookOpen, BookText, Check, ChevronDown,
-  Download, Flame, Headphones, Heart, Library, Menu,
+  Download, Flame, Headphones, Heart, Library, LogOut, Menu,
   Search, ShieldCheck, ShoppingBag, Sparkles, Star, UserRound, X, Zap
 } from "lucide-react";
 
@@ -143,9 +152,95 @@ export default function HomePage() {
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [readingDoc, setReadingDoc] = useState<ProtectedDocument | null>(null);
+  const [readingFormat, setReadingFormat] = useState<EbookFormat>("pdf");
+  const [formatSelectorDoc, setFormatSelectorDoc] = useState<ProtectedDocument | null>(null);
+  const [readingProgress, setReadingProgress] = useState<Record<string, ReadingProgressEntry>>({});
   const [detailDoc, setDetailDoc] = useState<ProtectedDocument | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notice, setNotice] = useState("");
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  function getDocFormats(doc: ProtectedDocument): EbookFormat[] {
+    if (doc.availableFormats && doc.availableFormats.length > 0) {
+      return doc.availableFormats;
+    }
+    return [doc.fileType ?? "pdf"];
+  }
+
+  function canDownloadFormat(doc: ProtectedDocument, format: EbookFormat): boolean {
+    if (!currentUser || !purchasedIds.includes(doc.id)) return false;
+    const fmtMeta = doc.formats?.[format];
+    if (fmtMeta) return fmtMeta.allowDownload === true;
+    return doc.allowDownload === true;
+  }
+
+  function canDownload(doc: ProtectedDocument): boolean {
+    return getDocFormats(doc).some((fmt) => canDownloadFormat(doc, fmt));
+  }
+
+  function startReading(doc: ProtectedDocument, format: EbookFormat) {
+    setFormatSelectorDoc(null);
+    setDetailDoc(null);
+    setReadingFormat(format);
+    setReadingDoc(doc);
+    if (currentUser) {
+      setReadingProgress((prev) => ({
+        ...prev,
+        [doc.id]: { ...prev[doc.id], lastFormat: format, updatedAt: new Date().toISOString() }
+      }));
+      void mediaService.updateReadingProgress(doc.id, { lastFormat: format });
+    }
+  }
+
+  function openReader(doc: ProtectedDocument, explicitFormat?: EbookFormat) {
+    if (explicitFormat) {
+      startReading(doc, explicitFormat);
+      return;
+    }
+    const formats = getDocFormats(doc);
+    if (formats.length <= 1) {
+      startReading(doc, formats[0] ?? "pdf");
+      return;
+    }
+    setFormatSelectorDoc(doc);
+  }
+
+  async function handleDownloadBook(doc: ProtectedDocument, explicitFormat?: EbookFormat) {
+    const formats = getDocFormats(doc);
+    const targetFormat =
+      explicitFormat ??
+      formats.find((f) => canDownloadFormat(doc, f)) ??
+      formats[0] ??
+      "pdf";
+    if (!canDownloadFormat(doc, targetFormat) || downloadingId === doc.id) return;
+    setDownloadingId(doc.id);
+    try {
+      const res = await fetch(mediaService.getFormatDownloadUrl(doc.id, targetFormat), {
+        method: "GET",
+        credentials: "include"
+      });
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || contentType.includes("application/json")) {
+        const errData = (await res.json().catch(() => null)) as { message?: string } | null;
+        setNotice(errData?.message || "Unable to download this ebook.");
+        return;
+      }
+      const blob = await res.blob();
+      const safeName = doc.title.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeName}.${targetFormat}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setNotice("Download failed. Please try again.");
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   useEffect(() => {
     mediaService.getCatalog().then((res) => {
@@ -207,8 +302,12 @@ export default function HomePage() {
           return;
         }
         setPurchasedIds((prev) => (prev.includes(doc.id) ? prev : [...prev, doc.id]));
-        setNotice(`"${doc.title}" purchased! Starting download...`);
-        window.open(mediaService.getDownloadUrl(doc.id), "_blank");
+        if (doc.allowDownload === true) {
+          setNotice(`"${doc.title}" purchased! Starting download...`);
+          void handleDownloadBook(doc);
+        } else {
+          setNotice(`"${doc.title}" purchased! You can now read it in your library.`);
+        }
       }
     });
 
@@ -245,8 +344,58 @@ export default function HomePage() {
       if (e.key === "Escape") setSelectedBook(null);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    useEffect(() => {
+    const hasOpenModal = Boolean(selectedBook || detailDoc || readingDoc);
+    if (!hasOpenModal) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    async function handleLogout() {
+    await authService.logout();
+    setCurrentUser(null);
+    setPurchasedIds([]);
+    setMobileMenu(false);
+  }
+
+  return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedBook, detailDoc, readingDoc]);
+
+  async function handleLogout() {
+    await authService.logout();
+    setCurrentUser(null);
+    setPurchasedIds([]);
+    setMobileMenu(false);
+  }
+
+  return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedBook]);
+
+  useEffect(() => {
+    const hasOpenModal = Boolean(selectedBook || detailDoc || readingDoc);
+    if (!hasOpenModal) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    async function handleLogout() {
+    await authService.logout();
+    setCurrentUser(null);
+    setPurchasedIds([]);
+    setMobileMenu(false);
+  }
+
+  return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedBook, detailDoc, readingDoc]);
+
+  async function handleLogout() {
+    await authService.logout();
+    setCurrentUser(null);
+    setPurchasedIds([]);
+    setMobileMenu(false);
+  }
 
   return (
     <main className="site-shell">
@@ -264,19 +413,63 @@ export default function HomePage() {
         </a>
 
         <nav className={`main-nav ${mobileMenu ? "nav-open" : ""}`}>
-          <a className="nav-active" href="#">Home</a>
-          <a href="#books">Ebooks</a>
-          <a href="#experience">Benefits</a>
-          <a href="#offers">Offers</a>
+          {currentUser && (
+            <div className="mobile-nav-auth mobile-nav-user">
+              <div className="mobile-nav-user-avatar" aria-hidden="true">
+                <UserRound size={18} />
+              </div>
+              <div className="mobile-nav-user-info">
+                <small>Welcome back</small>
+                <strong>{currentUser.fullName}</strong>
+              </div>
+            </div>
+          )}
+
+          <a className="nav-active" href="#" onClick={() => setMobileMenu(false)}>Home</a>
+          <a href="#books" onClick={() => setMobileMenu(false)}>Ebooks</a>
+          <a href="#experience" onClick={() => setMobileMenu(false)}>Benefits</a>
+          <a href="#offers" onClick={() => setMobileMenu(false)}>Offers</a>
           <a
             href="#library"
             onClick={(e) => {
               e.preventDefault();
+              setMobileMenu(false);
               showNotice("Your purchased ebooks will appear here after you sign in.");
             }}
           >
             My Library
           </a>
+
+          {currentUser ? (
+            <div className="mobile-nav-auth mobile-nav-logout-wrap">
+              <button
+                type="button"
+                className="mobile-nav-logout"
+                onClick={() => void handleLogout()}
+              >
+                <LogOut size={16} aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          ) : (
+            <div className="mobile-nav-auth mobile-nav-guest">
+              <Link
+                href="/login"
+                className="mobile-nav-login-btn"
+                onClick={() => setMobileMenu(false)}
+              >
+                <UserRound size={16} aria-hidden="true" />
+                <span>Login</span>
+              </Link>
+              <Link
+                href="/signup"
+                className="mobile-nav-signup-btn"
+                onClick={() => setMobileMenu(false)}
+              >
+                <span>Sign Up</span>
+              </Link>
+            </div>
+          )}
         </nav>
 
         <div className="header-actions">
@@ -313,18 +506,14 @@ export default function HomePage() {
             <Search size={19} />
           </button>
           {currentUser ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-              <span style={{ fontSize: "0.875rem", fontWeight: 500, color: "#f4f4f5" }}>
+            <div className="user-session-bar">
+              <span className="user-greeting" title={currentUser.fullName}>
                 Hi, {currentUser.fullName}
               </span>
               <button
                 type="button"
-                className="login-button"
-                onClick={async () => {
-                  await authService.logout();
-                  setCurrentUser(null);
-                  setPurchasedIds([]);
-                }}
+                className="logout-button"
+                onClick={() => void handleLogout()}
               >
                 Logout
               </button>
@@ -339,68 +528,18 @@ export default function HomePage() {
           className="mobile-menu-button"
           onClick={() => setMobileMenu(!mobileMenu)}
           aria-label="Toggle navigation"
+          aria-expanded={mobileMenu}
         >
           {mobileMenu ? <X /> : <Menu />}
         </button>
       </header>
 
-      <section className="hero">
-        <div className="hero-image" />
-        <div className="hero-shade" />
-        <div className="hero-content">
-          <span className="eyebrow">
-            <span className="live-dot" /> BESTSELLER
-          </span>
-          <p className="hero-kicker">THIS WEEK&apos;S FEATURED EBOOK</p>
-          <h1>
-            THE SILENT<span> ARCHIVE</span>
-          </h1>
-          <div className="hero-meta">
-            <span>Mystery</span>
-            <i />
-            <span>Thriller</span>
-            <i />
-            <span>EPUB &amp; PDF</span>
-            <i />
-            <span>
-              <BookText size={14} /> 340 pages
-            </span>
-          </div>
-          <p className="hero-description">
-            An archivist uncovers a forgotten manuscript that rewrites the history of a quiet coastal city.
-          </p>
-          <div className="hero-buttons">
-            <button className="primary-button" onClick={() => setSelectedBook(ebooks[0])}>
-              <ShoppingBag size={17} /> Buy Ebook · ₹249 <ArrowRight size={17} />
-            </button>
-            <button
-              className="outline-button"
-              onClick={() => showNotice("Free sample chapter reader coming soon.")}
-            >
-              <BookOpen size={16} /> Read Sample
-            </button>
-          </div>
-          <div className="hero-dots">
-            <span className="dot-active" />
-            <span />
-            <span />
-            <span />
-          </div>
-        </div>
-        <div className="hero-showcase">
-          <div
-            className="hero-showcase-cover"
-            style={{ backgroundImage: `url("${ebooks[0].image}")` }}
-          />
-          <div className="hero-showcase-meta">
-            <span>{ebooks[0].format}</span>
-            <span>{ebooks[0].price}</span>
-          </div>
-        </div>
-        <div className="hero-caption">
-          <Sparkles size={15} /> INSTANT DIGITAL DELIVERY
-        </div>
-      </section>
+      <HeroCarousel
+        books={catalogBooks}
+        purchasedIds={purchasedIds}
+        onExplore={(doc) => setDetailDoc(doc)}
+        onRead={(doc) => openReader(doc)}
+      />
 
       <section className="search-panel" aria-label="Find ebooks">
         <div className="search-city">
@@ -462,17 +601,25 @@ export default function HomePage() {
         </div>
 
         {catalogBooks.filter((doc) => {
-          const matchesQuery = doc.title.toLowerCase().includes(query.trim().toLowerCase());
-          const fmt = (doc.fileType ?? "pdf").toUpperCase();
-          const matchesFormat = selectedFormat === "All Formats" || fmt === selectedFormat.toUpperCase();
+          const matchesQuery =
+            doc.title.toLowerCase().includes(query.trim().toLowerCase()) ||
+            (doc.author ?? "").toLowerCase().includes(query.trim().toLowerCase());
+          const fmts = getDocFormats(doc);
+          const matchesFormat =
+            selectedFormat === "All Formats" ||
+            fmts.includes(selectedFormat.toLowerCase() as EbookFormat);
           return matchesQuery && matchesFormat;
         }).length > 0 ? (
           <div className="movie-grid">
             {catalogBooks
               .filter((doc) => {
-                const matchesQuery = doc.title.toLowerCase().includes(query.trim().toLowerCase());
-                const fmt = (doc.fileType ?? "pdf").toUpperCase();
-                const matchesFormat = selectedFormat === "All Formats" || fmt === selectedFormat.toUpperCase();
+                const matchesQuery =
+                  doc.title.toLowerCase().includes(query.trim().toLowerCase()) ||
+                  (doc.author ?? "").toLowerCase().includes(query.trim().toLowerCase());
+                const fmts = getDocFormats(doc);
+                const matchesFormat =
+                  selectedFormat === "All Formats" ||
+                  fmts.includes(selectedFormat.toLowerCase() as EbookFormat);
                 return matchesQuery && matchesFormat;
               })
               .map((doc) => (
@@ -487,7 +634,9 @@ export default function HomePage() {
                       }}
                     />
                     <div className="poster-top">
-                      <span className="certificate">{(doc.fileType ?? "pdf").toUpperCase()}</span>
+                      <span className="certificate">
+                        {getDocFormats(doc).map((f) => f.toUpperCase()).join(" · ")}
+                      </span>
                     </div>
                     <div className="poster-bottom">
                       <span className="rating">
@@ -497,29 +646,22 @@ export default function HomePage() {
                   </div>
                   <div className="movie-info">
                     <div className="movie-title-row">
-                      <h3>{doc.title}</h3>
+                      <h3 title={doc.title}>{doc.title}</h3>
                       <span>{(doc.fileType ?? "pdf").toUpperCase()}</span>
                     </div>
-                    <p>
-                      VK Publications ·{" "}
-                      {(doc.price ?? 0) === 0
-                        ? "Free"
-                        : purchasedIds.includes(doc.id)
-                          ? "Owned"
-                          : "Paid"}
+                    <p className="ebook-author-line">
+                      {doc.author || "VK Publications"}
                     </p>
-                    <div className="movie-card-footer">
-                      <span>{(doc.price ?? 0) === 0 ? "Free" : `₹${doc.price}`}</span>
-                      {(doc.price ?? 0) === 0 || purchasedIds.includes(doc.id) ? (
-                        <button type="button" onClick={() => setReadingDoc(doc)}>
-                          Read Now
-                        </button>
-                      ) : (
-                        <button type="button" onClick={() => setDetailDoc(doc)}>
-                          Buy Now
-                        </button>
-                      )}
-                    </div>
+                    <EbookActionFooter
+                      price={doc.price}
+                      fileType={doc.fileType}
+                      isOwned={purchasedIds.includes(doc.id)}
+                      allowDownload={doc.allowDownload}
+                      isDownloading={downloadingId === doc.id}
+                      onRead={() => setReadingDoc(doc)}
+                      onDownload={() => void handleDownloadBook(doc)}
+                      onBuy={() => setDetailDoc(doc)}
+                    />
                   </div>
                 </article>
               ))}
@@ -664,87 +806,90 @@ export default function HomePage() {
       </footer>
 
       {detailDoc && (
-        <div className="modal-backdrop" onClick={() => setDetailDoc(null)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => setDetailDoc(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={detailDoc.title}
+        >
           <div
-            className="modal-card"
-            style={{
-              maxWidth: "740px",
-              width: "92%",
-              padding: "1.75rem",
-              borderRadius: "18px",
-              background: "#121216",
-              border: "1px solid rgba(255,255,255,0.1)",
-              boxShadow: "0 24px 60px rgba(0,0,0,0.65)"
-            }}
+            className="modal-card ebook-detail-modal"
             onClick={(e) => e.stopPropagation()}
           >
             <button className="modal-close" onClick={() => setDetailDoc(null)} aria-label="Close">
               <X size={18} />
             </button>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "220px 1fr",
-                gap: "1.75rem",
-                alignItems: "start"
-              }}
-            >
+            <div className="ebook-detail-grid">
               <div
+                className="ebook-detail-cover"
                 style={{
-                  width: "100%",
-                  aspectRatio: "2 / 3",
-                  borderRadius: "12px",
-                  backgroundSize: "cover",
-                  backgroundPosition: "center",
-                  border: "1px solid rgba(255,255,255,0.12)",
                   backgroundImage: `url("${detailDoc.coverImageUrl ||
                     "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=900&q=85"
                     }")`
                 }}
               />
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <div className="ebook-detail-body">
                 <span className="eyebrow" style={{ margin: 0 }}>
                   {detailDoc.genre || "Ebook"} · {(detailDoc.fileType ?? "pdf").toUpperCase()}
                 </span>
-                <h3 style={{ fontSize: "1.5rem", fontWeight: 700, margin: 0, lineHeight: 1.25 }}>
+                <h3 className="ebook-detail-title">
                   {detailDoc.title}
                 </h3>
-                <p style={{ fontSize: "0.9rem", color: "#a1a1aa", margin: 0 }}>
-                  Written by <strong style={{ color: "#f4f4f5" }}>{detailDoc.author || "VK Publications"}</strong>
+                <p className="ebook-detail-author">
+                  Written by <strong>{detailDoc.author || "VK Publications"}</strong>
                 </p>
-                <p style={{ fontSize: "0.92rem", color: "#d4d4d8", lineHeight: 1.6, margin: "0.25rem 0" }}>
+                <p className="ebook-detail-description">
                   {detailDoc.description || "A curated digital publication from VK Publications."}
                 </p>
-                <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginTop: "0.25rem" }}>
-                  <span style={{ padding: "0.35rem 0.75rem", borderRadius: "8px", background: "rgba(255,255,255,0.06)", fontSize: "0.82rem" }}>
+                <div className="ebook-detail-meta">
+                  <span>
                     Price: <strong>₹{detailDoc.price ?? 0}</strong>
                   </span>
-                  <span style={{ padding: "0.35rem 0.75rem", borderRadius: "8px", background: "rgba(255,255,255,0.06)", fontSize: "0.82rem" }}>
+                  <span>
                     Format: <strong>{(detailDoc.fileType ?? "pdf").toUpperCase()}</strong>
                   </span>
                 </div>
-                <button
-                  type="button"
-                  style={{
-                    marginTop: "0.75rem",
-                    width: "100%",
-                    padding: "0.85rem 1.25rem",
-                    borderRadius: "10px",
-                    backgroundColor: "#dc2626",
-                    color: "#ffffff",
-                    border: "none",
-                    fontSize: "0.95rem",
-                    fontWeight: 600,
-                    cursor: "pointer"
-                  }}
-                  onClick={() => {
-                    const target = detailDoc;
-                    setDetailDoc(null);
-                    void handleBuyBook(target);
-                  }}
-                >
-                  Buy Now · ₹{detailDoc.price ?? 0}
-                </button>
+                <div className="ebook-detail-actions">
+                  {(detailDoc.price ?? 0) === 0 || purchasedIds.includes(detailDoc.id) ? (
+                    <button
+                      type="button"
+                      className="ebook-detail-btn-primary"
+                      onClick={() => {
+                        const target = detailDoc;
+                        setDetailDoc(null);
+                        setReadingDoc(target);
+                      }}
+                    >
+                      Read Now
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ebook-detail-btn-buy"
+                      onClick={() => {
+                        const target = detailDoc;
+                        setDetailDoc(null);
+                        void handleBuyBook(target);
+                      }}
+                    >
+                      Buy Now · ₹{detailDoc.price ?? 0}
+                    </button>
+                  )}
+                  {canDownload(detailDoc) && (
+                    <button
+                      type="button"
+                      disabled={downloadingId === detailDoc.id}
+                      className="ebook-detail-btn-download"
+                      onClick={() => void handleDownloadBook(detailDoc)}
+                    >
+                      <Download size={16} />
+                      {downloadingId === detailDoc.id
+                        ? "Downloading..."
+                        : `Download ${(detailDoc.fileType ?? "pdf").toUpperCase()}`}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -752,28 +897,51 @@ export default function HomePage() {
       )}
 
       {readingDoc && (
-        <div className="modal-backdrop" onClick={() => setReadingDoc(null)}>
+        <div
+          className="modal-backdrop reader-backdrop"
+          onClick={() => setReadingDoc(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={readingDoc.title}
+        >
           <div
-            className="modal-card"
-            style={{ maxWidth: "900px", width: "95%", height: "85vh", display: "flex", flexDirection: "column" }}
+            className="modal-card reader-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "0.75rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
-              <strong>{readingDoc.title}</strong>
-              <button className="modal-close" onClick={() => setReadingDoc(null)} aria-label="Close reader">
-                <X size={18} />
-              </button>
+            <div className="reader-modal-header">
+              <strong className="reader-modal-title" title={readingDoc.title}>
+                {readingDoc.title}
+              </strong>
+              <div className="reader-modal-actions">
+                {canDownload(readingDoc) && (
+                  <button
+                    type="button"
+                    disabled={downloadingId === readingDoc.id}
+                    onClick={() => void handleDownloadBook(readingDoc)}
+                    className="reader-download-btn"
+                  >
+                    <Download size={14} />
+                    <span>
+                      {downloadingId === readingDoc.id
+                        ? "Downloading..."
+                        : `Download ${(readingDoc.fileType ?? "pdf").toUpperCase()}`}
+                    </span>
+                  </button>
+                )}
+                <button className="modal-close reader-close-btn" onClick={() => setReadingDoc(null)} aria-label="Close reader">
+                  <X size={18} />
+                </button>
+              </div>
             </div>
-            <div style={{ flex: 1, marginTop: "0.75rem", minHeight: 0 }}>
-              {readingDoc.fileType === "epub" ? (
+            <div className="reader-modal-body">
+              {readingFormat === "epub" ? (
                 <EpubViewer
-                  streamUrl={mediaService.getViewUrl(readingDoc.id)}
+                  streamUrl={mediaService.getFormatViewUrl(readingDoc.id, "epub")}
                   title={readingDoc.title}
                 />
               ) : (
-                <iframe
-                  src={`${mediaService.getViewUrl(readingDoc.id)}#toolbar=0&navpanes=0`}
-                  style={{ width: "100%", height: "100%", border: 0, borderRadius: "8px" }}
+                <PdfViewer
+                  streamUrl={mediaService.getFormatViewUrl(readingDoc.id, "pdf")}
                   title={readingDoc.title}
                 />
               )}
@@ -781,6 +949,15 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      <FormatSelectorModal
+        book={formatSelectorDoc}
+        progress={formatSelectorDoc ? readingProgress[formatSelectorDoc.id] : undefined}
+        canDownloadFormat={canDownloadFormat}
+        onSelectFormat={(book, format) => startReading(book, format)}
+        onDownloadFormat={(book, format) => void handleDownloadBook(book, format)}
+        onClose={() => setFormatSelectorDoc(null)}
+      />
 
       {selectedBook && (
         <div
